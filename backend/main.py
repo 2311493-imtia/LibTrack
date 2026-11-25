@@ -6,13 +6,20 @@ so the app no longer creates tables on startup.
 """
 
 from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
+from core.config import get_settings
+from core.security import is_sensitive_key, redact
 from database import Base, engine, get_db, SessionLocal  # noqa: F401  (re-exported for tests)
 from models import Book  # noqa: F401  (registers models on Base.metadata)
-from routers import books
+from routers import auth, books, users
+
+# Validate security settings at import time so a misconfigured deployment
+# fails fast instead of running without secrets.
+get_settings()
 
 # ---------------------------------------------------------------------------
 # FastAPI App setup
@@ -35,11 +42,42 @@ app = FastAPI(
 # ---------------------------------------------------------------------------
 
 
+# Routes whose request bodies carry credentials: validation errors there never
+# echo the submitted input at all (even malformed bodies such as a bare string).
+CREDENTIAL_ROUTE_PREFIXES = ("/api/auth", "/api/users")
+
+
+def _safe_validation_errors(errors, path: str = ""):
+    """Never echo passwords back.
+
+    - On credential routes, drop the echoed input entirely.
+    - Elsewhere, redact the input of any error that concerns a sensitive field
+      and sensitive keys inside echoed bodies.
+    Errors for non-sensitive fields (e.g. books) are returned unchanged.
+    """
+    drop_input = path.startswith(CREDENTIAL_ROUTE_PREFIXES)
+    safe = []
+    for err in errors:
+        err = dict(err)
+        if "input" in err:
+            if drop_input:
+                del err["input"]
+            elif any(is_sensitive_key(part) for part in err.get("loc", ())):
+                err["input"] = "[redacted]"
+            else:
+                err["input"] = redact(err["input"])
+        safe.append(err)
+    return jsonable_encoder(safe)
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request, exc):
     return JSONResponse(
         status_code=422,
-        content={"detail": "Validation error", "errors": exc.errors()},
+        content={
+            "detail": "Validation error",
+            "errors": _safe_validation_errors(exc.errors(), request.url.path),
+        },
     )
 
 
@@ -56,6 +94,8 @@ async def integrity_exception_handler(request, exc):
 # Routers
 # ---------------------------------------------------------------------------
 app.include_router(books.router)
+app.include_router(auth.router)
+app.include_router(users.router)
 
 
 # ---------------------------------------------------------------------------
