@@ -13,10 +13,21 @@ from sqlalchemy.pool import StaticPool
 # Load variables from backend/.env (never committed to Git).
 # The .env file must contain:
 #   DATABASE_URL=postgresql+psycopg://postgres:PASSWORD@db.xxxx.supabase.com:6543/postgres
-load_dotenv()
+#
+# Test safety: with TESTING=1 the .env file is NOT loaded at all, so a test
+# process can never pick up the real Supabase URL or secrets from it.
+TESTING = os.getenv("TESTING") == "1"
+if not TESTING:
+    load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
-TESTING = os.getenv("TESTING") == "1"
+
+if TESTING and DATABASE_URL and not DATABASE_URL.startswith("sqlite"):
+    # Name only the backend, never the URL (it contains the password).
+    raise RuntimeError(
+        "TESTING=1 requires a SQLite DATABASE_URL; refusing to use "
+        f"'{DATABASE_URL.split(':', 1)[0]}' during automated tests."
+    )
 
 if DATABASE_URL:
     # Real database (Supabase PostgreSQL via Session Pooler).
