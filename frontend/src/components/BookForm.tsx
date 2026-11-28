@@ -8,6 +8,7 @@ import type { Book } from "../types"
 interface Props {
   book: Book | null // null => add mode, otherwise edit mode
   onDone: (message: string) => void
+  groupId?: number // add mode only: create the book in this group
 }
 
 const emptyForm = {
@@ -22,7 +23,7 @@ const emptyForm = {
   description: "",
 }
 
-export default function BookForm({ book, onDone }: Props) {
+export default function BookForm({ book, onDone, groupId }: Props) {
   const [form, setForm] = useState(() =>
     book
       ? {
@@ -95,7 +96,7 @@ export default function BookForm({ book, onDone }: Props) {
         await updateBook(book.id, payload)
         onDone("Book updated successfully.")
       } else {
-        await createBook(payload)
+        await createBook(groupId ? { ...payload, group_id: groupId } : payload)
         onDone("Book added successfully.")
       }
     } catch (err) {

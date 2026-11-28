@@ -5,3 +5,11 @@ requires-python = ">=3.10"
 dependencies = [
     "fastapi[standard]>=0.141.1",
 ]
+
+[tool.pytest.ini_options]
+# A bare `pytest` from the repo root runs only the SQLite suite in backend/.
+# Live Supabase tests are opt-in:  LIBTRACK_LIVE_TESTS=1 pytest live_tests --live
+testpaths = ["backend"]
+markers = [
+    "supabase: opt-in live smoke tests against the real Supabase database (rolled back)",
+]

@@ -14,7 +14,8 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 import pytest
 from fastapi.testclient import TestClient
 
-from main import app, Base, engine
+from conftest import DEFAULT_PASSWORD
+from main import app
 
 # A valid book payload used by many tests.
 VALID_BOOK = {
@@ -31,11 +32,17 @@ VALID_BOOK = {
 
 
 @pytest.fixture()
-def client():
-    """Fresh database + test client for each test."""
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    with TestClient(app) as c:
+def client(create_user):
+    """Fresh database + a signed-in test client for each test.
+
+    Book routes require login since Phase 4. The fresh schema comes from the
+    create_user -> db_session -> reset_db fixtures (SQLite-only, guarded).
+    Books created here are the signed-in user's personal books.
+    """
+    create_user(email="librarian@example.com")
+    with TestClient(app, base_url="https://testserver") as c:
+        res = c.post("/api/auth/login", json={"email": "librarian@example.com", "password": DEFAULT_PASSWORD})
+        c.headers["Authorization"] = f"Bearer {res.json()['access_token']}"
         yield c
 
 
