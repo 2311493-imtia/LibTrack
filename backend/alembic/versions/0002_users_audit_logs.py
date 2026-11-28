@@ -18,6 +18,52 @@ down_revision: Union[str, Sequence[str], None] = "0001"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+# Tables created here that only the FastAPI backend may access.
+_PRIVATE_TABLES = ("users", "audit_logs")
+# Roles Supabase's Data API (PostgREST) uses for public/anonymous requests.
+_DATA_API_ROLES = ("anon", "authenticated")
+
+
+def _lock_down_data_api(tables) -> None:
+    """Block Supabase's Data API from these tables (PostgreSQL only).
+
+    Supabase exposes tables in the public schema through its REST API to the
+    anon/authenticated roles. These tables are used only by the FastAPI
+    backend, so:
+      * Row Level Security is enabled with NO policies -> API roles see nothing;
+      * the API roles' privileges on the tables and their id sequences are revoked
+        (only if those roles exist, so plain PostgreSQL does not error).
+    The backend connects as the table owner, which RLS does not apply to (RLS is
+    not FORCEd), so FastAPI keeps working. Skipped on SQLite (tests).
+    """
+    if op.get_context().dialect.name != "postgresql":
+        return
+    for table in tables:
+        op.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
+    table_array = ", ".join(f"'{t}'" for t in tables)
+    role_array = ", ".join(f"'{r}'" for r in _DATA_API_ROLES)
+    op.execute(f"""
+DO $$
+DECLARE
+    r text;
+    t text;
+    s text;
+BEGIN
+    FOREACH r IN ARRAY ARRAY[{role_array}] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+            FOREACH t IN ARRAY ARRAY[{table_array}] LOOP
+                EXECUTE format('REVOKE ALL ON TABLE public.%I FROM %I', t, r);
+                s := pg_get_serial_sequence(format('public.%I', t), 'id');
+                IF s IS NOT NULL THEN
+                    EXECUTE format('REVOKE ALL ON SEQUENCE %s FROM %I', s, r);
+                END IF;
+            END LOOP;
+        END IF;
+    END LOOP;
+END
+$$;
+""")
+
 
 def upgrade() -> None:
     op.create_table(
@@ -60,6 +106,8 @@ def upgrade() -> None:
     op.create_index("ix_audit_logs_created_at", "audit_logs", ["created_at"], unique=False)
     op.create_index("ix_audit_logs_actor_id", "audit_logs", ["actor_id"], unique=False)
     op.create_index("ix_audit_logs_action", "audit_logs", ["action"], unique=False)
+
+    _lock_down_data_api(_PRIVATE_TABLES)
 
 
 def downgrade() -> None:

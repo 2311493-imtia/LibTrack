@@ -59,9 +59,11 @@ export default function BookDetails({ bookId, onBack, onEdit }: Props) {
         <button className="btn btn-secondary" onClick={onBack}>
           ← Back to list
         </button>
-        <button className="btn btn-primary" onClick={() => onEdit(book)}>
-          Edit Book
-        </button>
+        {book.can_edit && (
+          <button className="btn btn-primary" onClick={() => onEdit(book)}>
+            Edit Book
+          </button>
+        )}
       </div>
       <h2>{book.title}</h2>
       <p className="muted">by {book.author}</p>

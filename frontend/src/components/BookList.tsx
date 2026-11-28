@@ -101,6 +101,7 @@ export default function BookList({ refreshKey, onView, onEdit, notify }: Props) 
                 <th>Year</th>
                 <th>Total</th>
                 <th>Available</th>
+                <th>Access</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -126,16 +127,25 @@ export default function BookList({ refreshKey, onView, onEdit, notify }: Props) 
                       {book.available_copies}
                     </span>
                   </td>
+                  <td>
+                    <span className="badge">
+                      {book.group_id ? "Group" : book.owner_id ? "Personal" : "Library"}
+                    </span>
+                  </td>
                   <td className="actions">
                     <button className="btn btn-sm btn-secondary" onClick={() => onView(book)}>
                       View
                     </button>
-                    <button className="btn btn-sm btn-primary" onClick={() => onEdit(book)}>
-                      Edit
-                    </button>
-                    <button className="btn btn-sm btn-danger" onClick={() => handleDelete(book)}>
-                      Delete
-                    </button>
+                    {book.can_edit && (
+                      <button className="btn btn-sm btn-primary" onClick={() => onEdit(book)}>
+                        Edit
+                      </button>
+                    )}
+                    {book.can_delete && (
+                      <button className="btn btn-sm btn-danger" onClick={() => handleDelete(book)}>
+                        Delete
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

@@ -54,10 +54,14 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations against a live connection."""
+    # Supabase's transaction pooler (port 6543) does not support psycopg's
+    # server-side prepared statements, so they are switched off for PostgreSQL.
+    is_postgres = config.get_main_option("sqlalchemy.url").startswith("postgresql")
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args={"prepare_threshold": None} if is_postgres else {},
     )
     with connectable.connect() as connection:
         context.configure(

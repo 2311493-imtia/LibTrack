@@ -20,11 +20,17 @@ EXPECTED_BOOKS_COLUMNS = [
     ("available_copies", "integer", None, "NO"),
     ("description", "text", None, "YES"),
     ("created_at", "timestamp without time zone", None, "NO"),
+    # added by migration 0005 (sharing and moderation)
+    ("owner_id", "integer", None, "YES"),
+    ("group_id", "integer", None, "YES"),
+    ("assigned_to_id", "integer", None, "YES"),
+    ("is_hidden", "boolean", None, "NO"),
+    ("hidden_reason", "character varying", 500, "YES"),
 ]
 
 
 def test_books_schema_matches_baseline(live_engine, require_tables):
-    """Read-only: the live books table still matches Alembic baseline 0001."""
+    """Read-only: the live books table matches migrations 0001 + 0005."""
     require_tables("books")
     with live_engine.connect() as conn:
         trans = conn.begin()

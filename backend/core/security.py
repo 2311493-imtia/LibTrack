@@ -78,20 +78,24 @@ def dummy_verify(password: str) -> None:
 # JWT access tokens
 # ---------------------------------------------------------------------------
 ACCESS_TOKEN_TYPE = "access"
-REQUIRED_CLAIMS = ["exp", "iat", "sub", "iss", "type", "jti"]
+# "sid" ties every access token to a login session, so logging out or revoking
+# the session invalidates the access token immediately (checked in core/deps.py).
+REQUIRED_CLAIMS = ["exp", "iat", "sub", "iss", "type", "jti", "sid"]
 
 
 def create_access_token(
     user: Any,
+    session_id: int,
     settings: Settings | None = None,
     now: datetime | None = None,
 ) -> tuple[str, int]:
-    """Return (token, expires_in_seconds) for a user (needs .id and .role)."""
+    """Return (token, expires_in_seconds) for a user (needs .id and .role) and session."""
     settings = settings or get_settings()
     now = now or datetime.now(timezone.utc)
     lifetime = timedelta(minutes=settings.access_token_minutes)
     payload = {
         "sub": str(user.id),
+        "sid": str(session_id),
         "role": user.role,  # informational only; authorization uses the DB role
         "type": ACCESS_TOKEN_TYPE,
         "iss": JWT_ISSUER,

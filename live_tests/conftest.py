@@ -25,8 +25,8 @@ Safety design
   (matching id AND marker AND this run's format, exactly one row) is
   deleted, and the test fails loudly.
 * Existing books are verified unchanged (row count + checksum) after each test.
-* The app's normal engine is in-memory SQLite and blocked from executing
-  anything, so every query must go through the rolled-back connection.
+* The app's own engine also points at the test database but is blocked from
+  executing anything, so every query must go through the rolled-back connection.
 * Connection problems are reported by exception type only, never the URL,
   host or credentials; the URL is never kept in a fixture's local variables.
 """
@@ -74,25 +74,27 @@ def _app_database_already_imported() -> bool:
     )
 
 
+def _test_database_url():
+    """TEST_DATABASE_URL from the environment or backend/.env (only this key)."""
+    value = os.environ.get("TEST_DATABASE_URL")
+    if not value:
+        from dotenv import dotenv_values
+
+        value = dotenv_values(BACKEND / ".env").get("TEST_DATABASE_URL")
+    if value and value.startswith("postgresql://"):
+        value = "postgresql+psycopg://" + value[len("postgresql://"):]
+    return value or None
+
+
 def _build_live_engine():
     """Create the guarded live engine, or skip/fail without revealing the URL."""
     from sqlalchemy import create_engine
     from sqlalchemy.pool import NullPool
 
-    def _url():
-        value = os.environ.get("TEST_DATABASE_URL")
-        if not value:
-            from dotenv import dotenv_values
-
-            value = dotenv_values(BACKEND / ".env").get("TEST_DATABASE_URL")  # only this key
-        if value and value.startswith("postgresql://"):
-            value = "postgresql+psycopg://" + value[len("postgresql://"):]
-        return value or None
-
-    if _url() is None:
+    if _test_database_url() is None:
         pytest.skip("TEST_DATABASE_URL is not set")
     try:
-        eng = create_engine(_url(), poolclass=NullPool,
+        eng = create_engine(_test_database_url(), poolclass=NullPool,
                             connect_args={"prepare_threshold": None, "connect_timeout": 10})
     except Exception as exc:
         pytest.fail(f"Invalid TEST_DATABASE_URL ({type(exc).__name__})", pytrace=False)
@@ -118,12 +120,20 @@ def run_token():
 
 @pytest.fixture(scope="session")
 def live_app():
-    """Import the app with a harmless in-memory SQLite engine and fake secrets."""
+    """Import the app pointed at the Supabase test database, with test-only secrets.
+
+    The app's own engine is blocked from executing anything below; every query
+    goes through live_session (one transaction that is always rolled back).
+    """
     if db_guards.SQLITE_ONLY_ACTIVE or _app_database_already_imported():
         pytest.skip("live tests must run in their own pytest session: pytest live_tests --live")
 
-    os.environ["TESTING"] = "1"                       # database.py: never load backend/.env
-    os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+    url = _test_database_url()
+    if url is None:
+        pytest.skip("TEST_DATABASE_URL is not set")
+    os.environ.pop("TESTING", None)
+    os.environ["DATABASE_URL"] = url
+    # Test-only secrets: test users exist only inside the rolled-back transaction.
     os.environ["JWT_SECRET"] = "live-test-only-jwt-secret-not-real-0123456789"
     os.environ["PASSWORD_PEPPER"] = "live-test-only-pepper-not-real-0123456789ab"
 
@@ -242,9 +252,23 @@ def _verify_and_cleanup(live_engine, created, token, before):
                     "Check for concurrent production writes.", pytrace=False)
 
 
+LIVE_AUTH_TABLES = ("books", "users", "user_sessions", "refresh_tokens", "audit_logs")
+LIVE_TEST_PASSWORD = "Live-test-pw-123"
+
+
 @pytest.fixture()
-def live_client(live_app, live_session):
+def live_client(live_app, live_session, live_schema, created, run_token):
+    """Test client signed in as a run-marked test user.
+
+    Book routes need a signed-in user. The user, its session and every other
+    row exist only inside the rolled-back transaction; the user is also
+    registered for the exact-row emergency cleanup.
+    """
     from fastapi.testclient import TestClient
+
+    missing = [t for t in LIVE_AUTH_TABLES if t not in live_schema["tables"]]
+    if missing:
+        pytest.skip(f"Supabase is missing tables {missing}; tests never migrate")
 
     app, database = live_app
 
@@ -253,7 +277,15 @@ def live_client(live_app, live_session):
 
     app.dependency_overrides[database.get_db] = _get_db
     try:
-        with TestClient(app) as client:
+        with TestClient(app, base_url="https://testserver") as client:
+            email = db_guards.make_test_email(run_token, 1)
+            res = client.post("/api/auth/signup",
+                              json={"email": email, "name": "Live Test", "password": LIVE_TEST_PASSWORD})
+            assert res.status_code == 201, res.text
+            created.append(("users", res.json()["id"], email))
+            res = client.post("/api/auth/login", json={"email": email, "password": LIVE_TEST_PASSWORD})
+            assert res.status_code == 200, res.text
+            client.headers["Authorization"] = f"Bearer {res.json()['access_token']}"
             yield client
     finally:
         app.dependency_overrides.pop(database.get_db, None)

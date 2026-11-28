@@ -60,12 +60,15 @@ if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):
         )
 else:
     # PostgreSQL / Supabase: connection pooling + pre-ping for reliability.
+    # prepare_threshold=None turns off psycopg's server-side prepared statements,
+    # which Supabase's transaction pooler (port 6543) does not support.
     engine = create_engine(
         SQLALCHEMY_DATABASE_URL,
         echo=False,
         pool_size=5,
         max_overflow=10,
         pool_pre_ping=True,
+        connect_args={"prepare_threshold": None},
     )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

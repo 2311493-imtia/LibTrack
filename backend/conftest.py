@@ -134,7 +134,8 @@ def db_session(reset_db):
 
 @pytest.fixture()
 def client(reset_db):
-    with TestClient(app) as c:
+    # https so the Secure refresh cookie is actually stored and sent back.
+    with TestClient(app, base_url="https://testserver") as c:
         yield c
 
 

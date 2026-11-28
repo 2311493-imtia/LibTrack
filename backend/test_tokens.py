@@ -34,7 +34,7 @@ def bearer(token: str) -> dict:
 
 def claims(user_id=1, **overrides):
     now = int(datetime.now(timezone.utc).timestamp())
-    base = {"sub": str(user_id), "role": "user", "type": "access", "iss": "libtrack",
+    base = {"sub": str(user_id), "sid": "1", "role": "user", "type": "access", "iss": "libtrack",
             "iat": now, "exp": now + 600, "jti": "x"}
     base.update(overrides)
     return base
@@ -79,7 +79,7 @@ def test_malformed_token_401(client, header):
 def test_expired_token_401(client, create_user):
     user = create_user(email="sam@example.com")
     past = datetime.now(timezone.utc) - timedelta(minutes=16)
-    token, _ = create_access_token(user, now=past)  # expired 1 minute ago
+    token, _ = create_access_token(user, 1, now=past)  # expired 1 minute ago
     res = client.get("/api/users/me", headers=bearer(token))
     assert res.status_code == 401
 
@@ -137,7 +137,7 @@ def test_wrong_type_or_issuer_401(client, user_token, override):
     assert client.get("/api/users/me", headers=bearer(token)).status_code == 401
 
 
-@pytest.mark.parametrize("missing", ["exp", "iat", "sub", "type", "iss", "jti"])
+@pytest.mark.parametrize("missing", ["exp", "iat", "sub", "type", "iss", "jti", "sid"])
 def test_missing_required_claim_401(client, user_token, missing):
     user, _ = user_token
     payload = claims(user.id)
@@ -147,7 +147,7 @@ def test_missing_required_claim_401(client, user_token, missing):
 
 
 def test_token_for_unknown_user_401(client):
-    token, _ = create_access_token(SimpleNamespace(id=999, role="admin"))
+    token, _ = create_access_token(SimpleNamespace(id=999, role="admin"), 1)
     assert client.get("/api/users/me", headers=bearer(token)).status_code == 401
 
 

@@ -5,9 +5,12 @@ and routes in routers/. Schema changes are managed by Alembic (alembic/),
 so the app no longer creates tables on startup.
 """
 
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
@@ -15,11 +18,12 @@ from core.config import get_settings
 from core.security import is_sensitive_key, redact
 from database import Base, engine, get_db, SessionLocal  # noqa: F401  (re-exported for tests)
 from models import Book  # noqa: F401  (registers models on Base.metadata)
-from routers import auth, books, users
+from routers import admin, auth, books, groups, sessions, users
 
 # Validate security settings at import time so a misconfigured deployment
 # fails fast instead of running without secrets.
-get_settings()
+settings = get_settings()
+logger = logging.getLogger("libtrack")
 
 # ---------------------------------------------------------------------------
 # FastAPI App setup
@@ -38,13 +42,44 @@ app = FastAPI(
 
 
 # ---------------------------------------------------------------------------
+# Security middleware
+# ---------------------------------------------------------------------------
+# CORS: the frontend is served from the same origin (Vercel rewrites and the
+# Vite dev proxy), so no cross-origin access is needed. Only origins listed
+# explicitly in CORS_ORIGINS are ever allowed; never "*".
+if settings.cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+DOCS_PATHS = ("/api/docs", "/api/redoc", "/api/openapi.json")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if not request.url.path.startswith(DOCS_PATHS):      # Swagger/ReDoc need their own scripts
+        response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+    return response
+
+
+# ---------------------------------------------------------------------------
 # Exception handlers
 # ---------------------------------------------------------------------------
 
 
 # Routes whose request bodies carry credentials: validation errors there never
 # echo the submitted input at all (even malformed bodies such as a bare string).
-CREDENTIAL_ROUTE_PREFIXES = ("/api/auth", "/api/users")
+CREDENTIAL_ROUTE_PREFIXES = ("/api/auth", "/api/users", "/api/sessions")
 
 
 def _safe_validation_errors(errors, path: str = ""):
@@ -90,12 +125,22 @@ async def integrity_exception_handler(request, exc):
     )
 
 
+@app.exception_handler(Exception)
+async def unexpected_exception_handler(request, exc):
+    # Never return stack traces or internal details; log them server-side only.
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
+
 # ---------------------------------------------------------------------------
 # Routers
 # ---------------------------------------------------------------------------
 app.include_router(books.router)
 app.include_router(auth.router)
 app.include_router(users.router)
+app.include_router(sessions.router)
+app.include_router(groups.router)
+app.include_router(admin.router)
 
 
 # ---------------------------------------------------------------------------
